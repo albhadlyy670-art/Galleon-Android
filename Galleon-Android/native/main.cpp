@@ -55,6 +55,7 @@ std::filesystem::path ExeDir();
 // Global scope on purpose: the generated code and the SDK's files.cpp refer to them from other translation units.
 std::atomic<int> g_galleon_trace{0};
 std::atomic<int> g_galleon_trace_n{0};
+std::atomic<unsigned> g_galleon_trace_epoch{0};
 
 namespace {
 
@@ -259,13 +260,19 @@ static void InstallCrashHandler() {
     for (int sig : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTERM, SIGHUP, SIGQUIT}) sigaction(sig, &sa, nullptr);
     // an uncaught exception aborts with no signal of its own: log it, then abort so the SIGABRT
     // handler above writes the crash file (a silent app death would leave nothing to diagnose)
-    // GALLEON-TRACE: the generated code counts every function entry while tracing is on; switch it off as soon as the
-    // 8000 logged entries are used up, so the rest of the session runs at full speed.
+    // GALLEON-TRACE: the generated code logs each function once per phase. A phase starts when the SDK sets
+    // g_galleon_trace (n reset to 0); this thread turns that into a new epoch and switches tracing off when the
+    // 6000 entries are used up.
     std::thread([] {
+        int prev_on = 0, prev_n = 0;
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            if (g_galleon_trace.load(std::memory_order_relaxed) && g_galleon_trace_n.load(std::memory_order_relaxed) >= 8000)
-                g_galleon_trace.store(0, std::memory_order_relaxed);
+            int on = g_galleon_trace.load(std::memory_order_relaxed);
+            int n = g_galleon_trace_n.load(std::memory_order_relaxed);
+            if (on && (!prev_on || n < prev_n)) g_galleon_trace_epoch.fetch_add(1, std::memory_order_relaxed);
+            if (on && n >= 6000) { g_galleon_trace.store(0, std::memory_order_relaxed); on = 0; }
+            prev_on = on;
+            prev_n = n;
         }
     }).detach();
     std::thread([] {
