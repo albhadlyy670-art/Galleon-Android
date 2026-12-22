@@ -259,6 +259,15 @@ static void InstallCrashHandler() {
     for (int sig : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTERM, SIGHUP, SIGQUIT}) sigaction(sig, &sa, nullptr);
     // an uncaught exception aborts with no signal of its own: log it, then abort so the SIGABRT
     // handler above writes the crash file (a silent app death would leave nothing to diagnose)
+    // GALLEON-TRACE: the generated code counts every function entry while tracing is on; switch it off as soon as the
+    // 8000 logged entries are used up, so the rest of the session runs at full speed.
+    std::thread([] {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (g_galleon_trace.load(std::memory_order_relaxed) && g_galleon_trace_n.load(std::memory_order_relaxed) >= 8000)
+                g_galleon_trace.store(0, std::memory_order_relaxed);
+        }
+    }).detach();
     std::thread([] {
         for (unsigned n = 1;; ++n) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
