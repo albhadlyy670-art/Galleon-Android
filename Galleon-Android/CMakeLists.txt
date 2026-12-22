@@ -867,18 +867,46 @@ endif()
 file(WRITE ${_ft} "${_ft_src}")
 endif()
 
-file(GLOB _tr_files "${REPO}/generated/game/x86_recomp.*.cpp")
-foreach(_tr ${_tr_files})
-    file(READ ${_tr} _tr_src)
-    if(NOT _tr_src MATCHES "GALLEON_TRACE")
-        string(REGEX REPLACE "X86_FUNC\\(__imp__sub_([0-9A-Fa-f]+)\\) \\{" "X86_FUNC(__imp__sub_\\1) {\n\tGALLEON_TRACE(0x\\1);" _tr_src "${_tr_src}")
-        set(_tr_head [=[#include <atomic>
+# GALLEON-TRACE2: log each function once per phase instead of every entry. A phase starts when "Load Progress.GCG"
+# is opened (the loading screen both a new game and a load go through); the .GDG-read and Akbah triggers are off.
+set(_ft2 ${SDK}/runtime/kernel/files.cpp)
+file(READ ${_ft2} _ft2_src)
+if(NOT _ft2_src MATCHES "GALLEON-TRACE2")
+string(REPLACE [[if (lo_.find("akbah.gcg") != std::string::npos && !lo_.empty() && lo_[0] == 'd')]] [[if (lo_.find("load progress.gcg") != std::string::npos && !lo_.empty() && lo_[0] == 'd')  /* GALLEON-TRACE2 */]] _ft2_src "${_ft2_src}")
+string(REPLACE [[if (!write && f->xbox.find(".GDG") != std::string::npos)]] [[if (false && !write && f->xbox.find(".GDG") != std::string::npos)]] _ft2_src "${_ft2_src}")
+if(NOT _ft2_src MATCHES "GALLEON-TRACE2")
+    message(FATAL_ERROR "the SDK's files.cpp could not be patched for GALLEON-TRACE2 (is GALLEON-TRACE applied?)")
+endif()
+file(WRITE ${_ft2} "${_ft2_src}")
+endif()
+
+set(_tr_old_head [=[#include <atomic>
 #include "core/log.h"
 extern std::atomic<int> g_galleon_trace;
 extern std::atomic<int> g_galleon_trace_n;
 #define GALLEON_TRACE(a) do { if (g_galleon_trace.load(std::memory_order_relaxed)) { int n_ = g_galleon_trace_n.fetch_add(1, std::memory_order_relaxed); if (n_ < 8000) LOGR("trace: %08X", (unsigned)(a)); } } while (0)
 ]=])
-        file(WRITE ${_tr} "${_tr_head}${_tr_src}")
+set(_tr_head [=[#include <atomic>
+#include "core/log.h"
+extern std::atomic<int> g_galleon_trace;
+extern std::atomic<int> g_galleon_trace_n;
+extern std::atomic<unsigned> g_galleon_trace_epoch;
+#define GALLEON_TRACE(a) do { if (g_galleon_trace.load(std::memory_order_relaxed)) { static unsigned s_ep_ = 0; unsigned e_ = g_galleon_trace_epoch.load(std::memory_order_relaxed); if (s_ep_ != e_) { s_ep_ = e_; if (g_galleon_trace_n.fetch_add(1, std::memory_order_relaxed) < 6000) LOGR("trace: %08X", (unsigned)(a)); } } } while (0)  /* GALLEON_TRACE_EPOCH */
+]=])
+file(GLOB _tr_files "${REPO}/generated/game/x86_recomp.*.cpp")
+foreach(_tr ${_tr_files})
+    file(READ ${_tr} _tr_src)
+    if(NOT _tr_src MATCHES "GALLEON_TRACE_EPOCH")
+        if(_tr_src MATCHES "GALLEON_TRACE\\(")
+            string(REPLACE "${_tr_old_head}" "${_tr_head}" _tr_src "${_tr_src}")
+            if(NOT _tr_src MATCHES "GALLEON_TRACE_EPOCH")
+                message(FATAL_ERROR "could not upgrade the trace macro in ${_tr}; delete generated/ and rebuild")
+            endif()
+        else()
+            string(REGEX REPLACE "X86_FUNC\\(__imp__sub_([0-9A-Fa-f]+)\\) \\{" "X86_FUNC(__imp__sub_\\1) {\n\tGALLEON_TRACE(0x\\1);" _tr_src "${_tr_src}")
+            set(_tr_src "${_tr_head}${_tr_src}")
+        endif()
+        file(WRITE ${_tr} "${_tr_src}")
     endif()
 endforeach()
 
