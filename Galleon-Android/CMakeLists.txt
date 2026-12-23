@@ -910,6 +910,44 @@ foreach(_tr ${_tr_files})
     endif()
 endforeach()
 
+# GALLEON-DIAG65C (diagnostic): the load flow ends in the "LoadingMsg" state (sub_00065C00) without the accept step
+# (sub_00065520) that a new game goes through, so nothing starts the level. Log what the screen object and its
+# selected list entries look like on the first calls: eax = screen object, entries are 0x10C bytes at [obj+0x1C0],
+# count [obj+0x1C4], selected [obj+0x1D0], current [obj+0x1CC], mode [obj+0x1AC], state [obj+0x1C].
+file(GLOB _d65_files "${REPO}/generated/game/x86_recomp.*.cpp")
+set(_d65_found FALSE)
+foreach(_d65 ${_d65_files})
+    file(READ ${_d65} _d65_src)
+    if(_d65_src MATCHES "X86_FUNC\\(__imp__sub_00065C00\\) \\{")
+        set(_d65_found TRUE)
+        if(NOT _d65_src MATCHES "GALLEON-DIAG65C")
+            string(REPLACE [=[X86_FUNC(__imp__sub_00065C00) {]=] [=[X86_FUNC(__imp__sub_00065C00) {
+	{   // GALLEON-DIAG65C
+		static unsigned galleon_d65_n = 0;
+		if (galleon_d65_n++ < 3) {
+			uint32_t o_ = ctx.eax;
+			uint32_t cnt_ = X86_MEM32((uint32_t)(o_ + 0x1C4u));
+			uint32_t sel_ = X86_MEM32((uint32_t)(o_ + 0x1D0u));
+			uint32_t cur_ = X86_MEM32((uint32_t)(o_ + 0x1CCu));
+			uint32_t arr_ = X86_MEM32((uint32_t)(o_ + 0x1C0u));
+			LOGR("diag: LoadingMsg obj=%08X count=%u sel=%u cur=%u mode=%u state=%08X", o_, cnt_, sel_, cur_, X86_MEM32((uint32_t)(o_ + 0x1ACu)), X86_MEM32((uint32_t)(o_ + 0x1Cu)));
+			for (uint32_t k_ = 0; k_ < cnt_ && k_ < 8; k_++) {
+				uint32_t e_ = arr_ + k_ * 0x10Cu;
+				LOGR("diag:   entry %u at %08X: [0]=%08X [4]=%08X flag108=%08X", k_, e_, X86_MEM32((uint32_t)(e_)), X86_MEM32((uint32_t)(e_ + 4u)), X86_MEM32((uint32_t)(e_ + 0x108u)));
+			}
+		}
+	}]=] _d65_src "${_d65_src}")
+            if(NOT _d65_src MATCHES "GALLEON-DIAG65C")
+                message(FATAL_ERROR "could not patch sub_00065C00 in ${_d65}")
+            endif()
+            file(WRITE ${_d65} "${_d65_src}")
+        endif()
+    endif()
+endforeach()
+if(NOT _d65_found)
+    message(FATAL_ERROR "sub_00065C00 is not in the recompiled code")
+endif()
+
 # v1.0.109: save-select — write selected slot to marker before relaunch
 # sub_00067B70 calls sub_00068F00(1) which relaunches; carry the chosen slot (ebx) into [0x223688]
 set(_ss_files "")
